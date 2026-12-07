@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700;800&family=Noto+Sans+Kannada:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/style.css"><title>Dashboard - WorkNest</title></head>
+<body>
+<main class="page">
+  <div class="hello"><h1 id="hello" style="margin:0">...</h1><span class="badge" id="role"></span></div>
+  <div id="content"></div>
+</main>
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="js/config.js"></script><script src="js/api.js"></script><script src="js/dict.js"></script><script src="js/i18n.js"></script><script src="js/shell.js"></script>
+<script>
+  Shell.init(['worker', 'employer', 'admin'], async (u) => {
+    if (u.role === 'admin') { location.replace('admin.html'); return; }
+    $('#hello').textContent = T('Hello, {n}', { n: u.name });
+    $('#role').textContent = T(u.role === 'worker' ? 'Worker' : 'Employer');
+    const card = (label, value) => '<div class="card"><span class="muted">' + T(label) + '</span><div class="stat">' + value + '</div></div>';
+    const c = $('#content');
+    const photoBox = document.createElement('div'); photoBox.className = 'card'; photoBox.id = 'photo'; $('main').insertBefore(photoBox, $('#content')); Shell.photoCard(photoBox);
+    const chip = (st) => '<span class="pill ' + (st === 'approved' ? 'accepted' : st === 'pending' ? 'pending' : st === 'rejected' ? 'rejected' : '') + '">' + T(st === 'approved' ? 'ID verified' : st === 'pending' ? 'ID under review' : st === 'rejected' ? 'ID not approved' : 'ID not submitted') + '</span>';
+    async function load() {
+      if (u.role === 'worker') {
+        const [s, p, b, v] = await Promise.all([api('/api/worker/stats'), api('/api/worker/me'), api('/api/bookings/mine'), api('/api/verification/me')]);
+        const pending = b.bookings.filter((x) => x.status === 'pending').length, active = b.bookings.filter((x) => ['accepted', 'on_the_way', 'arrived'].includes(x.status)).length;
+        const vs = v.verification ? v.verification.status : 'none';
+        c.innerHTML = '<div class="cards">' + card('Money received', Shell.money(s.receivedEarnings)) + card('Waiting for payment', Shell.money(s.waitingEarnings)) + card('Jobs done', s.jobsDone) +
+          card('Rating', s.ratingCount ? s.ratingAvg.toFixed(1) + ' <span class="stars" style="font-size:1rem">' + Shell.stars(s.ratingAvg) + '</span>' : T('New')) + card('Offers waiting', pending) + card('Active jobs', active) + '</div>' +
+          '<div class="card"><div class="row2" style="display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap"><div><h3>' + T('Identity check') + '</h3><p class="muted" style="margin:.2rem 0 0">' + T(vs === 'approved' ? 'Employers see the Verified badge on your profile.' : vs === 'pending' ? 'The admin is checking your ID.' : vs === 'rejected' ? 'Your ID was not approved. Please send it again.' : 'Verify your ID to get the Verified badge and more offers.') + '</p></div>' + chip(vs === 'none' ? '' : vs) + '</div>' +
+          (vs === 'approved' || vs === 'pending' ? '' : '<p style="margin:.8rem 0 0"><a class="btn" href="verify-id.html">' + T(vs === 'rejected' ? 'Send ID again' : 'Verify my ID') + '</a></p>') + '</div>' +
+          (p.profile.complete ? '' : '<div class="card"><h3>' + T('Finish your profile') + '</h3><p class="muted">' + T('Add skills, daily wage, area and location, then switch on Available to get offers.') + '</p><a class="btn" href="worker-profile.html">' + T('Open my profile') + '</a></div>') +
+          '<div class="card"><div class="row2" style="display:flex;gap:.7rem;flex-wrap:wrap"><a class="btn" href="bookings.html">' + T('See my offers') + '</a><a class="btn btn-ghost" href="worker-profile.html">' + T('My profile') + '</a><a class="btn btn-ghost" href="worker-reviews.html">' + T('My reviews') + '</a></div>' +
+          '<p class="muted" style="margin:.8rem 0 0">' + (p.profile.available ? T('You are Available. Employers near you can find you.') : T('You are hidden from employers.')) + '</p></div>';
+      } else {
+        const [j, b] = await Promise.all([api('/api/jobs/mine'), api('/api/bookings/mine')]);
+        const done = b.bookings.filter((x) => x.status === 'completed');
+        c.innerHTML = '<div class="cards">' + card('Open jobs', j.jobs.filter((x) => x.status === 'open').length) + card('Active bookings', b.bookings.filter((x) => ['accepted', 'on_the_way', 'arrived'].includes(x.status)).length) +
+          card('Completed jobs', done.length) + card('Offers waiting for answer', b.bookings.filter((x) => x.status === 'pending').length) +
+          card('Payments to make', done.filter((x) => x.payment && x.payment.status === 'unpaid').length) + card('Waiting for worker to confirm', done.filter((x) => x.payment && x.payment.status === 'paid').length) + '</div>' +
+          '<div class="card"><div style="display:flex;gap:.7rem;flex-wrap:wrap"><a class="btn" href="employer-jobs.html">' + T('Post a job') + '</a><a class="btn btn-ghost" href="bookings.html">' + T('Bookings') + '</a></div></div>';
+      }
+      i18n(c);
+    }
+    Shell.onNotification = load;
+    await load();
+  });
+</script>
+</body></html>

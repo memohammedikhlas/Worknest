@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700;800&family=Noto+Sans+Kannada:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/style.css"><title>Best workers - WorkNest</title></head>
+<body>
+<main class="page">
+  <div class="card wide" id="jobCard"><p class="muted">Loading...</p></div>
+  <div id="msg" class="msg error" role="alert" hidden></div>
+  <div id="list"></div>
+</main>
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="js/config.js"></script><script src="js/api.js"></script><script src="js/dict.js"></script><script src="js/i18n.js"></script><script src="js/shell.js"></script>
+<script>
+  Shell.init(['employer'], async () => {
+    const jobId = new URLSearchParams(location.search).get('id');
+    const MAX = { skill: 40, distance: 25, availability: 15, rating: 10, wage: 10 };
+    const NAMES = { skill: 'Skill', distance: 'Distance', availability: 'Available', rating: 'Rating', wage: 'Wage fit' };
+    const show = (t, ok) => { $('#msg').textContent = t; $('#msg').className = 'msg ' + (ok ? 'ok' : 'error'); $('#msg').hidden = false; };
+    function render(d) {
+      const j = d.job;
+      $('#jobCard').innerHTML = '<h1>' + T('Best {n}s for your job', { n: T(j.skill) }) + '</h1><p class="meta" style="margin:0">' + Shell.esc(j.title) + ' · ₹' + j.dailyWage + '/' + T('day') + ' · ' + fmtDate(j.workDate) + ' · ' + Shell.esc(j.address) + '</p>';
+      $('#list').innerHTML = d.matches.length ? d.matches.map((m) => '<div class="mcard"><div class="mhead"><div class="who">' + Shell.avatar(m.photo, m.name) + '<div>' +
+        '<h3>' + Shell.esc(m.name) + Shell.trust(m.trust) + '</h3>' +
+        '<div class="meta">' + Shell.esc(m.area) + ' · ' + m.distanceKm + ' km · ₹' + m.dailyWage + '/' + T('day') + ' · ' + T('{n} yrs', { n: m.experienceYears }) + ' · ' + (m.ratingCount ? '<span class="stars">' + Shell.stars(m.ratingAvg) + '</span> ' + m.ratingAvg.toFixed(1) + ' (' + m.ratingCount + ')' : T('New')) + '</div></div></div>' +
+        '<div class="big">' + m.score + '<small>/100</small></div></div>' +
+        Object.keys(MAX).map((k) => '<div class="sc"><span>' + T(NAMES[k]) + '</span><div class="bar"><i style="width:' + (m.breakdown[k] / MAX[k] * 100) + '%"></i></div><span>' + m.breakdown[k] + '</span></div>').join('') +
+        '<div class="mfoot"><span class="meta">' + m.skills.map((s) => T(s)).join(', ') + '</span>' +
+        (m.offered ? '<span class="pill pending">' + T('Offer sent') + '</span>' : '<button class="btn" data-hire="' + m.workerId + '">' + T('Hire {n}', { n: Shell.esc(m.name.split(' ')[0]) }) + '</button>') + '</div></div>').join('')
+        : '<div class="card wide empty">' + T('No available workers found near you right now. Workers must be Available and have shared their location.') + '</div>';
+    }
+    async function load() {
+      try { render(await api('/api/jobs/' + jobId + '/matches')); }
+      catch (err) { $('#jobCard').innerHTML = '<p>' + Shell.esc(T(err.message)) + '</p>'; }
+    }
+    $('#list').addEventListener('click', async (e) => {
+      const id = e.target.dataset && e.target.dataset.hire; if (!id) return;
+      e.target.disabled = true;
+      try { await api('/api/jobs/' + jobId + '/hire', { method: 'POST', body: { workerId: id } }); show(T('Offer sent. The worker will see it in Offers.'), true); load(); }
+      catch (err) { show(T(err.message)); e.target.disabled = false; }
+    });
+    Shell.onNotification = load;
+    await load();
+  });
+</script>
+</body></html>

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700;800&family=Noto+Sans+Kannada:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"><link rel="stylesheet" href="css/style.css"><title>Post a job - WorkNest</title></head>
+<body>
+<main class="wrap auth"><div class="cols">
+  <section class="card wide" aria-labelledby="h-post">
+    <h1 id="h-post">Post a job</h1><p class="sub">Tell workers what you need and where.</p>
+    <div id="msg" class="msg error" role="alert" hidden></div>
+    <form id="form" novalidate>
+      <div class="field"><label for="title">What work is needed?</label><input id="title" maxlength="80" placeholder="Example: Fix fan and switch wiring"></div>
+      <div class="field"><label for="skill">Skill needed</label><select id="skill"></select></div>
+      <div class="field"><label for="wage">Daily wage you offer (₹)</label><input id="wage" type="number" min="100" max="20000" inputmode="numeric" placeholder="Example: 700"></div>
+      <div class="field"><label for="date">Date of work</label><input id="date" type="date"></div>
+      <div class="field"><label for="desc">Details (optional)</label><textarea id="desc" maxlength="300" placeholder="Example: 3 rooms, bring your own tools."></textarea></div>
+      <div class="field"><span class="legend">Photo of the work (optional)</span>
+        <div class="picker"><img class="prev" id="jobPrev" alt="" hidden><label class="btn btn-ghost sm">Add photo<input id="jobPhoto" type="file" accept="image/*" hidden></label><button type="button" class="btn btn-ghost sm danger" id="jobPhotoRm" hidden>Remove</button></div>
+        <p class="hint">A photo helps workers understand the job.</p></div>
+      <div class="field"><label for="address">Address or area</label><input id="address" maxlength="120" placeholder="Example: Gandhi Chowk, Vijayapura"></div>
+      <span class="legend">Job location</span>
+      <div id="map" class="mapbox" aria-label="Map to choose the job location">Loading map...</div>
+      <div class="row2"><button type="button" class="btn btn-ghost" id="here">Use my current location</button></div>
+      <p class="loc-note" id="locNote">Tap the map or use your current location.</p>
+      <button class="btn btn-block" id="save" type="submit">Post job</button>
+    </form>
+  </section>
+  <section class="card wide" aria-labelledby="h-mine"><h2 id="h-mine">My posted jobs</h2><div id="jobs"><p class="muted">Loading...</p></div></section>
+</div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script><script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="js/config.js"></script><script src="js/api.js"></script><script src="js/dict.js"></script><script src="js/i18n.js"></script><script src="js/shell.js"></script>
+<script>
+  Shell.init(['employer'], async () => {
+    const msg = $('#msg'); let pos = null, map = null, marker = null, photoId = null;
+    const show = (t, ok) => { msg.textContent = t; msg.className = 'msg ' + (ok ? 'ok' : 'error'); msg.hidden = false; msg.scrollIntoView({ block: 'nearest' }); };
+    const today = () => new Date().toISOString().slice(0, 10);
+    $('#date').min = today(); $('#date').value = today();
+
+    function setPos(lat, lng, pan) {
+      pos = { lat: +lat.toFixed(6), lng: +lng.toFixed(6) };
+      $('#locNote').textContent = T('Location set: {a}, {b}', { a: pos.lat, b: pos.lng });
+      if (!map) return;
+      if (!marker) { marker = L.marker([lat, lng], { draggable: true }).addTo(map); marker.on('dragend', () => { const p = marker.getLatLng(); setPos(p.lat, p.lng, false); }); }
+      else marker.setLatLng([lat, lng]);
+      if (pan) map.setView([lat, lng], 15);
+    }
+    if (window.L) {
+      $('#map').textContent = '';
+      map = L.map('map').setView([16.8302, 75.7100], 13);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+      map.on('click', (e) => setPos(e.latlng.lat, e.latlng.lng, false));
+    } else $('#map').textContent = T('Map could not load. Check your internet, or use "Use my current location".');
+
+    $('#here').addEventListener('click', () => {
+      if (!navigator.geolocation) return show(T('This browser cannot share location.'));
+      const b = $('#here'); b.disabled = true; b.textContent = T('Finding you...');
+      const done = () => { b.disabled = false; b.textContent = T('Use my current location'); };
+      navigator.geolocation.getCurrentPosition((p) => { setPos(p.coords.latitude, p.coords.longitude, true); done(); },
+        () => { show(T('Could not get your location. Allow location permission, or tap the map.')); done(); }, { enableHighAccuracy: true, timeout: 12000 });
+    });
+
+    $('#jobPhoto').addEventListener('change', async (e) => {
+      if (!e.target.files[0]) return;
+      try { const img = await Shell.upload('job', await Shell.compress(e.target.files[0], 1280)); photoId = img.id; $('#jobPrev').src = Shell.imgUrl(img.id); $('#jobPrev').hidden = false; $('#jobPhotoRm').hidden = false; }
+      catch (err) { show(T(err.message)); }
+    });
+    $('#jobPhotoRm').addEventListener('click', async () => { try { await api('/api/images/' + photoId, { method: 'DELETE' }); } catch (e) { /* already gone */ } photoId = null; $('#jobPrev').hidden = true; $('#jobPhotoRm').hidden = true; $('#jobPhoto').value = ''; });
+    function render(jobs) {
+      $('#jobs').innerHTML = jobs.length ? jobs.map((j) => '<div class="job-item"><div class="top2"><div>' + (j.photo ? '<img class="thumb" src="' + Shell.imgUrl(j.photo) + '" alt="" style="float:left;margin:0 .7rem .2rem 0">' : '') + '<h3>' + Shell.esc(j.title) + '</h3>' +
+        '<div class="meta">' + T(j.skill) + ' · ₹' + j.dailyWage + '/' + T('day') + ' · ' + fmtDate(j.workDate) + '</div><div class="meta">' + Shell.esc(j.address) + '</div></div>' +
+        '<span class="pill ' + j.status + '">' + Shell.status(j.status) + '</span></div>' +
+        (j.status === 'open' ? '<p style="margin:.7rem 0 0;display:flex;gap:.6rem;flex-wrap:wrap"><a class="btn" href="job-matches.html?id=' + j._id + '">' + T('Find workers') + '</a><button class="btn btn-ghost" data-close="' + j._id + '">' + T('Close job') + '</button></p>' : '') + '</div>').join('')
+        : '<p class="muted">' + T('No jobs yet. Post your first job.') + '</p>';
+    }
+    async function loadJobs() { try { render((await api('/api/jobs/mine')).jobs); } catch (err) { $('#jobs').innerHTML = '<p class="muted">' + Shell.esc(T(err.message)) + '</p>'; } }
+    $('#jobs').addEventListener('click', async (e) => {
+      const id = e.target.dataset && e.target.dataset.close; if (!id) return;
+      e.target.disabled = true;
+      try { await api('/api/jobs/' + id + '/close', { method: 'PATCH' }); loadJobs(); } catch (err) { show(T(err.message)); e.target.disabled = false; }
+    });
+    $('#form').addEventListener('submit', async (e) => {
+      e.preventDefault(); msg.hidden = true;
+      if (!pos) return show(T('Set the job location on the map first.'));
+      const btn = $('#save'); btn.disabled = true; btn.textContent = T('Posting...');
+      try {
+        await api('/api/jobs', { method: 'POST', body: { title: $('#title').value, skill: $('#skill').value, dailyWage: +$('#wage').value, workDate: $('#date').value, description: $('#desc').value, address: $('#address').value, lat: pos.lat, lng: pos.lng, photo: photoId || undefined } });
+        show(T('Job posted. Now press Find workers.'), true); $('#form').reset(); $('#date').value = today(); photoId = null; $('#jobPrev').hidden = true; $('#jobPhotoRm').hidden = true; loadJobs();
+      } catch (err) { show(T(err.message)); }
+      btn.disabled = false; btn.textContent = T('Post job');
+    });
+    try { $('#skill').innerHTML = (await api('/api/meta/skills')).skills.map((s) => '<option value="' + s + '">' + T(s) + '</option>').join(''); } catch (e) { /* the list stays empty */ }
+    Shell.onNotification = loadJobs;
+    await loadJobs(); i18n($('#jobs'));
+  });
+</script>
+</body></html>

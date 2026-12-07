@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700;800&family=Noto+Sans+Kannada:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/style.css"><title>Register - WorkNest</title></head>
+<body>
+<main class="wrap auth"><div class="card">
+  <h1>Create your account</h1><p class="sub">It takes less than a minute.</p>
+  <div id="msg" class="msg error" role="alert" hidden></div>
+  <form id="form" novalidate>
+    <fieldset class="roles"><legend class="legend">I am here to</legend>
+      <label class="role-opt"><input type="radio" name="role" value="worker"><span>Find work<small>I am a worker</small></span></label>
+      <label class="role-opt"><input type="radio" name="role" value="employer"><span>Hire workers<small>I have a job</small></span></label></fieldset>
+    <div class="field"><label for="name">Full name</label><input id="name" autocomplete="name" maxlength="60" required></div>
+    <div class="field"><label for="phone">Mobile number</label><input id="phone" type="tel" inputmode="numeric" maxlength="10" autocomplete="tel" placeholder="10-digit number" required></div>
+    <div class="field"><label for="password">Password</label><div class="pw"><input id="password" type="password" autocomplete="new-password" required><button type="button" id="toggle">Show</button></div><p class="hint">6 to 72 characters.</p></div>
+    <button class="btn btn-block" id="submit" type="submit">Create account</button>
+  </form>
+  <p class="switch">Already registered? <a href="login.html">Log in</a></p>
+</div></main>
+<script src="js/config.js"></script><script src="js/api.js"></script><script src="js/dict.js"></script><script src="js/i18n.js"></script><script src="js/shell.js"></script>
+<script>
+  Shell.initPublic();
+  const msg = $('#msg'), pw = $('#password'), form = $('#form');
+  const preset = new URLSearchParams(location.search).get('role');
+  if (preset === 'worker' || preset === 'employer') form.querySelector('input[name=role][value=' + preset + ']').checked = true;
+  $('#toggle').addEventListener('click', (e) => { const show = pw.type === 'password'; pw.type = show ? 'text' : 'password'; e.target.textContent = T(show ? 'Hide' : 'Show'); });
+  const fail = (t) => { msg.textContent = T(t); msg.hidden = false; msg.scrollIntoView({ block: 'nearest' }); };
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); msg.hidden = true;
+    const role = (form.querySelector('input[name=role]:checked') || {}).value, name = $('#name').value.trim(), phone = $('#phone').value.trim();
+    if (!role) return fail('Please choose whether you need work or need workers.');
+    if (name.length < 2) return fail('Please enter your full name.');
+    if (!/^[6-9]\d{9}$/.test(phone)) return fail('Enter a valid 10-digit mobile number.');
+    if (pw.value.length < 6 || pw.value.length > 72) return fail('Password must be 6 to 72 characters.');
+    const btn = $('#submit'); btn.disabled = true; btn.textContent = T('Creating account...');
+    try {
+      const d = await api('/api/auth/register', { method: 'POST', body: { name, phone, password: pw.value, role, language: LANG } });
+      session.save(d.token, d.user);
+      location.href = 'dashboard.html';
+    } catch (err) { fail(err.message); btn.disabled = false; btn.textContent = T('Create account'); }
+  });
+</script>
+</body></html>

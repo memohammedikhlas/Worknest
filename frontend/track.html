@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700;800&family=Noto+Sans+Kannada:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"><link rel="stylesheet" href="css/style.css"><title>Live tracking - WorkNest</title></head>
+<body>
+<main class="page">
+  <div class="card wide">
+    <div class="mhead"><div><h1 id="title" style="margin:0">Live tracking</h1><div class="meta" id="sub">Loading...</div></div><span class="pill" id="pill"></span></div>
+    <div class="live" id="live" hidden>
+      <div><strong id="dist">-</strong><span>distance to the job</span></div>
+      <div><strong id="eta">-</strong><span id="etaLabel">arrives in about</span></div>
+    </div>
+    <p class="meta" id="updated"></p>
+    <div id="map" class="trackmap" aria-label="Live map">Loading map...</div>
+    <div id="msg" class="msg error" role="alert" hidden></div>
+    <div class="actions" id="actions"></div>
+    <div id="rate"></div>
+    <p class="note" id="note"></p>
+  </div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script><script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="js/config.js"></script><script src="js/api.js"></script><script src="js/dict.js"></script><script src="js/i18n.js"></script><script src="js/shell.js"></script>
+<script>
+  Shell.init(['worker', 'employer'], async (u) => {
+    const id = new URLSearchParams(location.search).get('id'), role = u.role;
+    let lastActions = '', TR = null, map = null, workerMarker = null, line = null, fitted = false, watchId = null, simTimer = null, lastSent = 0;
+    const show = (t, ok) => { $('#msg').textContent = t; $('#msg').className = 'msg ' + (ok ? 'ok' : 'error'); $('#msg').hidden = false; };
+
+    function initMap() {
+      if (!window.L) { $('#map').textContent = T('Map could not load. Distance and time below still update.'); return; }
+      $('#map').textContent = '';
+      map = L.map('map').setView([TR.job.lat, TR.job.lng], 14);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+      L.marker([TR.job.lat, TR.job.lng]).addTo(map).bindPopup(Shell.esc(TR.job.title));
+    }
+    function drawWorker() {
+      if (!map || !TR.position) return;
+      const p = [TR.position.lat, TR.position.lng], j = [TR.job.lat, TR.job.lng];
+      if (!workerMarker) {
+        workerMarker = L.circleMarker(p, { radius: 10, color: '#16283b', weight: 3, fillColor: '#1a7f54', fillOpacity: 1 }).addTo(map).bindTooltip(Shell.esc(role === 'worker' ? T('You') : TR.otherName));
+        line = L.polyline([p, j], { color: '#16283b', weight: 3, dashArray: '6 8' }).addTo(map);
+      } else { workerMarker.setLatLng(p); line.setLatLngs([p, j]); }
+      if (!fitted || !map.getBounds().contains(p)) { map.fitBounds([p, j], { padding: [50, 50], maxZoom: 16 }); fitted = true; }
+    }
+    function paint() {
+      $('#title').textContent = TR.job.title;
+      $('#sub').textContent = TR.job.address + ' · ' + T(role === 'worker' ? 'Employer: {n}' : 'Worker: {n}', { n: TR.otherName });
+      $('#pill').className = 'pill ' + TR.status; $('#pill').textContent = Shell.status(TR.status);
+      const live = TR.position && ['on_the_way', 'arrived', 'completed'].includes(TR.status);
+      $('#live').hidden = !live;
+      if (live) {
+        $('#dist').textContent = Shell.km(TR.distanceKm);
+        $('#eta').textContent = TR.status === 'on_the_way' ? T('{n} min', { n: TR.etaMin || 1 }) : T('Arrived');
+        $('#etaLabel').textContent = T(TR.status === 'on_the_way' ? 'arrives in about' : 'at the job');
+        $('#updated').textContent = T('Last update: {n}', { n: fmtTime(TR.position.at) });
+      } else $('#updated').textContent = '';
+      drawWorker();
+      const call = TR.otherPhone ? '<a class="btn btn-ghost" href="tel:' + Shell.esc(TR.otherPhone) + '">' + T('Call {n}', { n: Shell.esc(TR.otherName.split(' ')[0]) }) + '</a>' : '';
+      let html = '', note = '';
+      if (role === 'worker') {
+        if (TR.status === 'accepted') html = '<button class="btn" id="start">' + T('Start journey') + '</button>';
+        if (TR.status === 'on_the_way') {
+          html = '<button class="btn" id="arrive">' + T('I have arrived') + '</button><button class="btn btn-ghost" id="sim">' + T(simTimer ? 'Stop demo movement' : 'Demo: simulate my movement') + '</button>';
+          note = T('Keep this page open while you travel. Your location is shared only until you arrive. Phone GPS needs HTTPS.');
+        }
+        if (TR.status === 'arrived') { html = '<button class="btn" id="complete">' + T('Mark job complete') + '</button>'; note = T('When the work is finished, press Mark job complete.'); }
+        if (TR.status === 'completed') note = T('Job completed. Well done! The employer can now rate you.');
+      } else {
+        if (TR.status === 'accepted') note = T('{n} has accepted. You will see them on the map when they start the journey.', { n: TR.otherName });
+        if (TR.status === 'on_the_way') note = TR.position ? T('Live location updates appear here automatically.') : T('Waiting for the first location from {n}...', { n: TR.otherName });
+        if (TR.status === 'arrived') note = T('{n} has reached the job location.', { n: TR.otherName });
+        if (TR.status === 'completed') note = T('The job is completed.');
+      }
+      $('#note').textContent = note;
+      // Only rebuild the buttons when they really change. Location updates arrive every few seconds, and rebuilding
+      // the buttons each time would swallow a tap that happens at the same moment.
+      if (html + call !== lastActions) {
+        lastActions = html + call; $('#actions').innerHTML = html + call;
+        if ($('#start')) $('#start').onclick = startJourney; if ($('#arrive')) $('#arrive').onclick = arrived;
+        if ($('#sim')) $('#sim').onclick = simulate; if ($('#complete')) $('#complete').onclick = complete;
+      }
+      if (role === 'employer' && TR.status === 'completed' && !$('#rate').dataset.on) { $('#rate').dataset.on = 1; checkRated(); }
+    }
+    async function checkRated() {
+      const mine = (await api('/api/bookings/mine')).bookings.find((b) => b.id === id);
+      if (mine && mine.reviewStars) $('#rate').innerHTML = '<p class="meta">' + T('You rated:') + ' <span class="stars">' + Shell.stars(mine.reviewStars) + '</span></p>';
+      else Shell.ratingBox($('#rate'), id, (s) => { $('#rate').innerHTML = '<p class="meta">' + T('You rated:') + ' <span class="stars">' + Shell.stars(s) + '</span></p>'; });
+    }
+    function apply(p) {
+      $('#msg').hidden = true;
+      TR.position = { lat: p.lat, lng: p.lng, at: p.at }; TR.distanceKm = p.distanceKm; TR.etaMin = p.etaMin; TR.status = p.status;
+      if (p.status !== 'on_the_way') stopSharing();
+      paint();
+    }
+    async function send(lat, lng, force) {
+      if (!force && Date.now() - lastSent < 3000) return; lastSent = Date.now();
+      try { const r = await api('/api/bookings/' + id + '/location', { method: 'POST', body: { lat, lng } }); if (!r.skipped) apply({ lat, lng, at: new Date().toISOString(), distanceKm: r.distanceKm, etaMin: r.etaMin, status: r.status }); }
+      catch (err) { if (err.status === 409) { stopSharing(); await refresh(); } else show(T(err.message)); }
+    }
+    function startSharing() {
+      if (watchId !== null || simTimer) return;
+      if (!navigator.geolocation) return show(T('This browser cannot share location. Use the demo button to test.'));
+      watchId = navigator.geolocation.watchPosition((p) => send(p.coords.latitude, p.coords.longitude, false), () => show(T('Allow location permission to share your live location, or use the demo button.')), { enableHighAccuracy: true, maximumAge: 2000 });
+    }
+    function stopSharing() { if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; } if (simTimer) { clearInterval(simTimer); simTimer = null; } }
+    async function step(path, status) { try { await api('/api/bookings/' + id + '/' + path, { method: 'PATCH' }); TR.status = status; if (status !== 'on_the_way') stopSharing(); paint(); if (status === 'on_the_way') startSharing(); } catch (err) { show(T(err.message)); await refresh(); } }
+    const startJourney = () => step('start', 'on_the_way'), arrived = () => step('arrived', 'arrived'), complete = () => step('complete', 'completed');
+    function simulate() {
+      if (simTimer) { clearInterval(simTimer); simTimer = null; paint(); return; }
+      if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+      const p = TR.position ? { lat: TR.position.lat, lng: TR.position.lng } : { lat: TR.job.lat + 0.018, lng: TR.job.lng + 0.004 };
+      simTimer = setInterval(() => { p.lat += (TR.job.lat - p.lat) * 0.25; p.lng += (TR.job.lng - p.lng) * 0.25; send(p.lat, p.lng, true); }, 2200);
+      paint();
+    }
+    async function refresh() { try { TR = (await api('/api/bookings/' + id + '/track')).booking; paint(); } catch (err) { /* keep the last picture */ } }
+
+    try { TR = (await api('/api/bookings/' + id + '/track')).booking; }
+    catch (err) { $('#sub').textContent = T(err.message); $('#map').textContent = ''; return; }
+    initMap(); paint();
+    if (role === 'worker' && TR.status === 'on_the_way') startSharing();
+    const s = Shell.socket;
+    if (s) {
+      const join = () => s.emit('join', id, (r) => { if (!r || !r.ok) show(T('Live updates are not available. The page will refresh itself.')); });
+      s.connected ? join() : s.on('connect', join); s.on('connect', join);
+      s.on('location', apply); s.on('status', (p) => { TR.status = p.status; paint(); });
+    }
+    setInterval(refresh, 8000); // safety net if live updates drop
+  });
+</script>
+</body></html>

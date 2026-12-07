@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700;800&family=Noto+Sans+Kannada:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/style.css"><title>Offers and bookings - WorkNest</title></head>
+<body>
+<main class="page">
+  <h1 id="title">Bookings</h1>
+  <div id="msg" class="msg error" role="alert" hidden></div>
+  <div id="list"><p class="muted">Loading...</p></div>
+</main>
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="js/config.js"></script><script src="js/api.js"></script><script src="js/dict.js"></script><script src="js/i18n.js"></script><script src="js/shell.js"></script>
+<script>
+  Shell.init(['worker', 'employer'], async (u) => {
+    const role = u.role, LIVE = ['accepted', 'on_the_way', 'arrived'];
+    let RZP = false; try { RZP = (await api('/api/payments/config')).razorpay.enabled; } catch (e) { /* online payment stays hidden */ }
+    $('#title').textContent = T(role === 'worker' ? 'Job offers for me' : 'Offers I sent');
+    const show = (t, ok) => { $('#msg').textContent = t; $('#msg').className = 'msg ' + (ok ? 'ok' : 'error'); $('#msg').hidden = false; };
+
+    function actions(b) {
+      if (b.status === 'pending') return role === 'worker'
+        ? '<button class="btn" data-act="accept" data-id="' + b.id + '">' + T('Accept') + '</button><button class="btn btn-ghost" data-act="reject" data-id="' + b.id + '">' + T('Reject') + '</button>'
+        : '<button class="btn btn-ghost" data-act="cancel" data-id="' + b.id + '">' + T('Cancel offer') + '</button>';
+      const call = b.otherPhone ? '<a class="btn btn-ghost" href="tel:' + Shell.esc(b.otherPhone) + '">' + T('Call {n}', { n: Shell.esc(b.otherName.split(' ')[0]) }) + '</a>' : '';
+      if (LIVE.includes(b.status)) return '<a class="btn" href="track.html?id=' + b.id + '">' + T(b.status === 'accepted' ? (role === 'worker' ? 'Go to journey' : 'Track') : 'Live tracking') + '</a>' + call;
+      return call;
+    }
+    const loadScript = (src) => new Promise((ok, no) => { if (window.Razorpay) return ok(); const t = document.createElement('script'); t.src = src; t.onload = ok; t.onerror = () => no(new Error('Could not load the payment window. Check your internet.')); document.head.appendChild(t); });
+    // Razorpay: our server makes an order, the Razorpay window takes the payment, then our server checks Razorpay's signature
+    async function payOnline(id) {
+      const o = await api('/api/payments/' + id + '/razorpay/order', { method: 'POST', body: {} });
+      await loadScript('https://checkout.razorpay.com/v1/checkout.js');
+      await new Promise((done) => {
+        const rz = new Razorpay({ key: o.keyId, amount: o.amount, currency: o.currency, name: o.name, description: o.description, order_id: o.orderId, theme: { color: '#f29200' },
+          handler: async (r) => { try { await api('/api/payments/' + id + '/razorpay/verify', { method: 'POST', body: r }); show(T('Payment successful.'), true); } catch (err) { show(T(err.message)); } done(); },
+          modal: { ondismiss: done } });
+        rz.on('payment.failed', () => show(T('The payment failed. You can try again.')));
+        rz.open();
+      });
+    }
+    const PAYST = { unpaid: 'Not paid yet', paid: 'Marked as paid', confirmed: 'Payment complete', disputed: 'Disputed' };
+    function payHTML(b) {
+      if (b.status !== 'completed' || !b.payment) return '';
+      const p = b.payment, first = Shell.esc(b.otherName.split(' ')[0]), how = T(p.method === 'upi' ? 'UPI' : p.method === 'razorpay' ? 'Online' : 'Cash') + (p.upiRef ? ' (' + Shell.esc(p.upiRef) + ')' : '');
+      let body = '';
+      if (role === 'employer') {
+        if (p.status === 'unpaid') {
+          body = (RZP ? '<p style="margin:.2rem 0"><button class="btn" data-pay="razorpay" data-id="' + b.id + '">' + T('Pay online (UPI, card, netbanking)') + '</button></p><p class="hint" style="margin:0 0 .4rem">' + T('Or pay the worker directly and mark it below.') + '</p>' : '') + (b.workerUpi ? '<p class="meta" style="margin:.2rem 0">' + T('Worker UPI ID: {n}', { n: Shell.esc(b.workerUpi) }) + '</p><p style="margin:.2rem 0"><a class="btn sm" href="upi://pay?pa=' + encodeURIComponent(b.workerUpi) + '&pn=' + encodeURIComponent(b.otherName) + '&am=' + p.amount + '&cu=INR&tn=WorkNest">' + T('Pay with UPI app') + '</a></p>' : '') +
+            '<div class="row2"><select data-method><option value="cash">' + T('Cash') + '</option><option value="upi">' + T('UPI') + '</option></select><input data-ref placeholder="' + T('UPI reference (optional)') + '" maxlength="30"><button class="btn sm" data-pay="pay" data-id="' + b.id + '">' + T('Mark as paid') + '</button></div>';
+        } else if (p.status === 'paid') body = '<p class="meta" style="margin:0">' + T('Paid by {n}. Waiting for {m} to confirm.', { n: how, m: first }) + '</p>';
+        else if (p.status === 'confirmed' && p.method === 'razorpay') body = '<p class="meta" style="margin:0">' + T('Paid online. WorkNest will send the money to {n}.', { n: first }) + '</p>';
+        else if (p.status === 'confirmed') body = '<p class="meta" style="margin:0">' + T('{n} confirmed the payment.', { n: first }) + '</p>';
+        else body = '<p class="warn" style="margin:0">' + T('{n} says the payment was not received: {m}', { n: first, m: Shell.esc(p.disputeReason) }) + '</p><p class="meta" style="margin:.2rem 0 0">' + T('The admin will review it.') + '</p>';
+      } else {
+        if (p.status === 'unpaid') body = '<p class="meta" style="margin:0 0 .4rem">' + T('{n} has not marked the payment yet.', { n: first }) + '</p><button class="btn sm" data-pay="request" data-id="' + b.id + '">' + T('Ask for payment') + '</button>';
+        else if (p.status === 'paid') body = '<p class="meta" style="margin:0 0 .4rem">' + T('{n} says paid by {m}.', { n: first, m: how }) + '</p><div class="row2"><button class="btn sm" data-pay="confirm" data-id="' + b.id + '">' + T('I received it') + '</button><button class="btn sm danger" data-pay-open>' + T('Not received') + '</button></div>' +
+          '<div class="row2 disputebox" hidden><input data-reason maxlength="200" placeholder="' + T('What went wrong?') + '"><button class="btn sm" data-pay="dispute" data-id="' + b.id + '">' + T('Send') + '</button></div>';
+        else if (p.status === 'confirmed' && p.method === 'razorpay') body = '<p class="meta" style="margin:0">' + T(p.payoutStatus === 'paid_out' ? 'WorkNest has sent this money to you.' : 'The employer paid online. WorkNest will send the money to you soon.') + '</p>';
+        else if (p.status === 'confirmed') body = '<p class="meta" style="margin:0">' + T('You confirmed the payment.') + '</p>';
+        else body = '<p class="warn" style="margin:0">' + T('You reported that you did not receive it.') + '</p><p class="meta" style="margin:.2rem 0 0">' + T('The admin will review it.') + '</p>';
+      }
+      return '<div class="payblock"><h4>' + T('Payment') + ' · ' + Shell.money(p.amount) + ' <span class="pill ' + p.status + '">' + T(PAYST[p.status]) + '</span></h4>' + body + '</div>';
+    }
+    function render(list) {
+      $('#list').innerHTML = list.length ? list.map((b) => (
+        '<div class="mcard"><div class="mhead"><div class="who">' + Shell.avatar(b.otherPhoto, b.otherName) + '<div><h3>' + Shell.esc(b.job.title) + '</h3>' +
+        '<div class="meta">' + T(b.job.skill) + ' · ₹' + b.wage + '/' + T('day') + ' · ' + fmtDate(b.job.workDate) + '</div>' +
+        '<div class="meta">' + Shell.esc(b.job.address) + (b.distanceKm !== undefined ? ' · ' + T('{n} km from you', { n: b.distanceKm }) : '') + '</div>' +
+        '<div class="meta">' + T(role === 'worker' ? 'From {n}' : 'To {n}', { n: Shell.esc(b.otherName) }) + '</div>' + (b.jobPhoto ? '<img class="thumb" src="' + Shell.imgUrl(b.jobPhoto) + '" alt="" style="margin-top:.4rem">' : '') + '</div></div>' +
+        '<span class="pill ' + b.status + '">' + Shell.status(b.status) + '</span></div>' +
+        '<div class="mfoot"><span></span><span style="display:flex;gap:.6rem;flex-wrap:wrap">' + actions(b) + '</span></div>' +
+        payHTML(b) +
+        (role === 'employer' && b.status === 'completed' ? (b.reviewStars ? '<p class="meta" style="margin:.6rem 0 0">' + T('You rated:') + ' <span class="stars">' + Shell.stars(b.reviewStars) + '</span></p>' : '<div data-rate="' + b.id + '" style="margin-top:.6rem"></div>') : '') +
+        '</div>')).join('')
+        : '<div class="card wide empty">' + T(role === 'worker' ? 'No offers yet. Keep your profile complete and stay Available.' : 'No offers sent yet. Post a job and press Find workers.') + '</div>';
+      document.querySelectorAll('[data-rate]').forEach((el) => Shell.ratingBox(el, el.dataset.rate, load));
+      i18n($('#list'));
+    }
+    async function load() {
+      try { render((await api('/api/bookings/mine')).bookings); }
+      catch (err) { $('#list').innerHTML = '<p>' + Shell.esc(T(err.message)) + '</p>'; }
+    }
+    $('#list').addEventListener('click', async (e) => {
+      if (e.target.closest('[data-pay-open]')) { e.target.closest('.payblock').querySelector('.disputebox').hidden = false; return; }
+      const pay = e.target.closest('[data-pay]');
+      if (pay) {
+        const box = pay.closest('.payblock'), a = pay.dataset.pay; let body = {};
+        if (a === 'razorpay') { pay.disabled = true; try { await payOnline(pay.dataset.id); } catch (err) { show(T(err.message)); } return load(); }
+        if (a === 'pay') body = { method: box.querySelector('[data-method]').value, upiRef: box.querySelector('[data-ref]').value.trim() };
+        if (a === 'dispute') body = { reason: box.querySelector('[data-reason]').value.trim() };
+        pay.disabled = true;
+        try { await api('/api/payments/' + pay.dataset.id + '/' + a, { method: 'POST', body }); show(T(a === 'request' ? 'Reminder sent.' : 'Saved.'), true); } catch (err) { show(T(err.message)); }
+        return load();
+      }
+      const act = e.target.dataset && e.target.dataset.act; if (!act) return;
+      e.target.disabled = true;
+      try {
+        await api('/api/bookings/' + e.target.dataset.id + '/' + (act === 'cancel' ? 'cancel' : 'respond'), { method: 'PATCH', body: act === 'cancel' ? {} : { action: act } });
+        show(T(act === 'accept' ? 'You accepted the job.' : act === 'reject' ? 'Offer rejected.' : 'Offer cancelled.'), true);
+      } catch (err) { show(T(err.message)); }
+      load();
+    });
+    Shell.onNotification = load;
+    await load();
+  });
+</script>
+</body></html>

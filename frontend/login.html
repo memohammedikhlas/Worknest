@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700;800&family=Noto+Sans+Kannada:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/style.css"><title>Log in - WorkNest</title></head>
+<body>
+<main class="wrap auth"><div class="card">
+  <h1>Log in</h1><p class="sub">Use the mobile number you registered with.</p>
+  <div id="msg" class="msg error" role="alert" hidden></div>
+  <form id="form" novalidate>
+    <div class="field"><label for="phone">Mobile number</label><input id="phone" type="tel" inputmode="numeric" maxlength="10" autocomplete="tel" placeholder="10-digit number" required></div>
+    <div class="field"><label for="password">Password</label><div class="pw"><input id="password" type="password" autocomplete="current-password" required><button type="button" id="toggle">Show</button></div></div>
+    <button class="btn btn-block" id="submit" type="submit">Log in</button>
+  </form>
+  <p class="switch">New here? <a href="register.html">Create an account</a></p>
+</div></main>
+<script src="js/config.js"></script><script src="js/api.js"></script><script src="js/dict.js"></script><script src="js/i18n.js"></script><script src="js/shell.js"></script>
+<script>
+  Shell.initPublic();
+  const msg = $('#msg'), pw = $('#password');
+  $('#toggle').addEventListener('click', (e) => { const show = pw.type === 'password'; pw.type = show ? 'text' : 'password'; e.target.textContent = T(show ? 'Hide' : 'Show'); });
+  $('#form').addEventListener('submit', async (e) => {
+    e.preventDefault(); msg.hidden = true;
+    const phone = $('#phone').value.trim();
+    if (!/^[6-9]\d{9}$/.test(phone)) { msg.textContent = T('Enter a valid 10-digit mobile number.'); msg.hidden = false; return; }
+    const btn = $('#submit'); btn.disabled = true; btn.textContent = T('Logging in...');
+    try {
+      const d = await api('/api/auth/login', { method: 'POST', body: { phone, password: pw.value } });
+      session.save(d.token, d.user);
+      if (!localStorage.getItem('wn_lang') && d.user.language) localStorage.setItem('wn_lang', d.user.language);
+      location.href = d.user.role === 'admin' ? 'admin.html' : 'dashboard.html';
+    } catch (err) { msg.textContent = T(err.message); msg.hidden = false; btn.disabled = false; btn.textContent = T('Log in'); }
+  });
+</script>
+</body></html>

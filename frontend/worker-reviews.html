@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700;800&family=Noto+Sans+Kannada:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/style.css"><title>My reviews - WorkNest</title></head>
+<body>
+<main class="page">
+  <h1>My reviews</h1>
+  <div class="cards" id="sum"></div>
+  <div id="list"></div>
+</main>
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="js/config.js"></script><script src="js/api.js"></script><script src="js/dict.js"></script><script src="js/i18n.js"></script><script src="js/shell.js"></script>
+<script>
+  Shell.init(['worker'], async () => {
+    async function load() {
+      const [s, r] = await Promise.all([api('/api/worker/stats'), api('/api/worker/reviews')]);
+      const card = (label, v) => '<div class="card"><span class="muted">' + T(label) + '</span><div class="stat">' + v + '</div></div>';
+      $('#sum').innerHTML = card('Rating', s.ratingCount ? s.ratingAvg.toFixed(1) + ' <span class="stars" style="font-size:1rem">' + Shell.stars(s.ratingAvg) + '</span>' : T('New')) + card('Jobs done', s.jobsDone) + card('Earned on WorkNest', '₹' + s.earnings.toLocaleString('en-IN'));
+      $('#list').innerHTML = r.reviews.length ? r.reviews.map((x) => '<div class="card wide"><div style="display:flex;justify-content:space-between;gap:.6rem;flex-wrap:wrap"><span class="stars">' + Shell.stars(x.stars) + '</span><span class="muted">' + fmtDate(x.createdAt) + '</span></div>' +
+        '<strong>' + Shell.esc(x.employerName) + '</strong> · <span class="muted">' + Shell.esc(x.jobTitle) + '</span>' + (x.comment ? '<p style="margin:.4rem 0 0">' + Shell.esc(x.comment) + '</p>' : '') + '</div>').join('')
+        : '<div class="card wide empty">' + T('No reviews yet. Complete jobs to get rated.') + '</div>';
+      i18n($('main'));
+    }
+    Shell.onNotification = load;
+    await load();
+  });
+</script>
+</body></html>

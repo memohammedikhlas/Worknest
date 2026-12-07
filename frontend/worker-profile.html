@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700;800&family=Noto+Sans+Kannada:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/style.css"><title>My profile - WorkNest</title></head>
+<body>
+<main class="wrap auth"><div class="card">
+  <h1>My work profile</h1><p class="sub">Employers see this when they look for a worker.</p>
+  <div class="meter" aria-label="Profile completeness"><i id="meter"></i></div>
+  <div id="photo" style="margin-bottom:1.2rem"></div>
+  <div id="msg" class="msg error" role="alert" hidden></div>
+  <label class="tgl"><span><strong>Available for work</strong><small id="availNote"></small></span><input type="checkbox" id="avail"><span class="track"></span></label>
+  <div class="field"><span class="legend">Your location</span>
+    <button type="button" class="btn btn-ghost" id="loc">Update my location</button><p class="hint" id="locNote"></p></div>
+  <form id="form" novalidate>
+    <div class="field"><span class="legend">Your skills (choose one or more)</span><div class="chips" id="skills"></div></div>
+    <div class="field"><label for="exp">Experience (years)</label><input id="exp" type="number" min="0" max="60" inputmode="numeric"></div>
+    <div class="field"><label for="wage">Daily wage (₹)</label><input id="wage" type="number" min="100" max="20000" inputmode="numeric" placeholder="Example: 700"></div>
+    <div class="field"><label for="area">Area you work in</label><input id="area" maxlength="80" placeholder="Example: Station Road, Vijayapura"></div>
+    <div class="field"><label for="upi">Your UPI ID (optional)</label><input id="upi" maxlength="80" autocapitalize="none" placeholder="Example: name@okaxis"><p class="hint">Employers can pay you through this. Cash is always possible.</p></div>
+    <div class="field"><label for="bio">About you (optional)</label><textarea id="bio" maxlength="300" placeholder="Example: 6 years of house wiring and fan repair."></textarea></div>
+    <button class="btn btn-block" id="save" type="submit">Save profile</button>
+  </form>
+</div></main>
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="js/config.js"></script><script src="js/api.js"></script><script src="js/dict.js"></script><script src="js/i18n.js"></script><script src="js/shell.js"></script>
+<script>
+  Shell.init(['worker'], async () => {
+    const msg = $('#msg'); let profile = null;
+    const show = (t, ok) => { msg.textContent = t; msg.className = 'msg ' + (ok ? 'ok' : 'error'); msg.hidden = false; msg.scrollIntoView({ block: 'nearest' }); };
+    const picked = () => [...document.querySelectorAll('#skills input:checked')].map((i) => i.value);
+    function paint() {
+      const checks = [picked().length > 0, +$('#wage').value >= 100, $('#area').value.trim().length > 1, !!(profile && profile.lat !== null)];
+      $('#meter').style.width = Math.round(checks.filter(Boolean).length / checks.length * 100) + '%';
+    }
+    function fill(p) {
+      profile = p;
+      document.querySelectorAll('#skills input').forEach((i) => { i.checked = p.skills.includes(i.value); });
+      $('#upi').value = p.upiId || '';
+      $('#exp').value = p.experienceYears || 0; $('#wage').value = p.dailyWage || ''; $('#area').value = p.area || ''; $('#bio').value = p.bio || '';
+      $('#avail').checked = p.available;
+      $('#availNote').textContent = p.available ? T('Employers can find you now.') : (p.complete ? T('You are hidden from employers.') : T('Complete your profile and location to go Available.'));
+      $('#locNote').textContent = p.lat !== null ? T('Location saved. Update it when you move.') : T('Not saved yet. Tap the button, then allow location.');
+      paint();
+    }
+    Shell.photoCard($('#photo'));
+    try {
+      const [{ skills }, { profile: p }] = await Promise.all([api('/api/meta/skills'), api('/api/worker/me')]);
+      $('#skills').innerHTML = skills.map((s) => '<label class="chip-opt"><input type="checkbox" value="' + s + '"><span>' + T(s) + '</span></label>').join('');
+      fill(p);
+      document.querySelectorAll('#form input, #form textarea').forEach((el) => el.addEventListener('input', paint));
+    } catch (err) { show(T(err.message)); }
+
+    $('#form').addEventListener('submit', async (e) => {
+      e.preventDefault(); msg.hidden = true;
+      const btn = $('#save'); btn.disabled = true; btn.textContent = T('Saving...');
+      try {
+        await api('/api/worker/upi', { method: 'PATCH', body: { upiId: $('#upi').value.trim() } });
+        const { profile: p } = await api('/api/worker/me', { method: 'PUT', body: { skills: picked(), experienceYears: +$('#exp').value, dailyWage: +$('#wage').value, area: $('#area').value.trim(), bio: $('#bio').value.trim() } });
+        fill(p); show(T('Profile saved.'), true);
+      } catch (err) { show(T(err.message)); }
+      btn.disabled = false; btn.textContent = T('Save profile');
+    });
+    $('#avail').addEventListener('change', async (e) => {
+      msg.hidden = true;
+      try { fill((await api('/api/worker/availability', { method: 'PATCH', body: { available: e.target.checked } })).profile); }
+      catch (err) { e.target.checked = !e.target.checked; show(T(err.message)); }
+    });
+    $('#loc').addEventListener('click', () => {
+      if (!navigator.geolocation) return show(T('This browser cannot share location.'));
+      const b = $('#loc'); b.disabled = true; b.textContent = T('Finding you...');
+      navigator.geolocation.getCurrentPosition(async (pos) => {
+        try { fill((await api('/api/worker/location', { method: 'PATCH', body: { lat: pos.coords.latitude, lng: pos.coords.longitude } })).profile); show(T('Location saved.'), true); }
+        catch (err) { show(T(err.message)); }
+        b.disabled = false; b.textContent = T('Update my location');
+      }, () => { show(T('Could not get your location. Allow location permission and try again.')); b.disabled = false; b.textContent = T('Update my location'); }, { enableHighAccuracy: true, timeout: 12000 });
+    });
+  });
+</script>
+</body></html>

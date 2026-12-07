@@ -1,0 +1,35 @@
+{
+  "name": "worknest-backend",
+  "version": "1.0.0",
+  "description": "WorkNest - Local Job & Skill Matching Portal for Daily-Wage Workers - API",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "seed:admin": "node scripts/seedAdmin.js",
+    "test:e2e": "node test/e2e.js && node test/edge.js && node test/realtime.js && node test/phase6.js && node test/phase9.js",
+    "seed:demo": "node scripts/seedDemo.js",
+    "test:mocks": "node test/mockServers.js",
+    "test:cloud": "node test/cloud.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cloudinary": "^2.11.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "express-rate-limit": "^7.4.0",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.5.0",
+    "sharp": "^0.35.6",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "busboy": "^1.6.0",
+    "socket.io-client": "^4.8.4"
+  }
+}

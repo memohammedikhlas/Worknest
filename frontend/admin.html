@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700;800&family=Noto+Sans+Kannada:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/style.css"><title>Admin panel - WorkNest</title></head>
+<body>
+<main class="page">
+  <h1>Admin panel</h1>
+  <div class="seg" id="tabs"></div>
+  <div id="msg" class="msg error" role="alert" hidden></div>
+  <div id="view"></div>
+</main>
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="js/config.js"></script><script src="js/api.js"></script><script src="js/dict.js"></script><script src="js/i18n.js"></script><script src="js/shell.js"></script>
+<script>
+  Shell.init(['admin'], async () => {
+    const TABS = [['reports', 'Reports'], ['ids', 'ID checks'], ['workers', 'Workers'], ['payments', 'Payments'], ['jobs', 'All jobs'], ['users', 'Users']];
+    let tab = sessionStorage.getItem('wn_admin_tab') || 'reports', q = '', roleFilter = '', payFilter = 'disputed';
+    const show = (t, ok) => { $('#msg').textContent = t; $('#msg').className = 'msg ' + (ok ? 'ok' : 'error'); $('#msg').hidden = false; };
+    const chip = (text, cls) => '<span class="pill ' + (cls || '') + '">' + T(text) + '</span>';
+    const card = (label, v) => '<div class="card"><span class="muted">' + T(label) + '</span><div class="stat">' + v + '</div></div>';
+    const bars = (obj) => { const mx = Math.max(1, ...Object.values(obj)); return Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([k, v]) => '<div class="sc"><span>' + T(k) + '</span><div class="bar"><i style="width:' + v / mx * 100 + '%"></i></div><span>' + v + '</span></div>').join('') || '<p class="muted">-</p>'; };
+    const DOC = { voter_id: 'Voter ID', driving_licence: 'Driving licence', aadhaar_masked: 'Aadhaar (masked copy)' };
+    const PAYST = { unpaid: 'Not paid yet', paid: 'Marked as paid', confirmed: 'Payment complete', disputed: 'Disputed' };
+
+    async function reports() {
+      const s = await api('/api/admin/stats'), n = (o, k) => (o && o[k]) || 0, pay = s.payments;
+      return '<div class="cards">' + card('Workers', n(s.users, 'worker')) + card('Verified workers', s.workersVerified) + card('Available now', s.workersAvailable) + card('Employers', n(s.users, 'employer')) + card('ID checks waiting', s.pendingIdChecks) + '</div>' +
+        '<div class="cards">' + card('Jobs posted', Object.values(s.jobs).reduce((a, b) => a + b, 0)) + card('Open jobs', n(s.jobs, 'open')) + card('Completed jobs', n(s.bookings, 'completed')) + card('Average rating', s.reviews.count ? s.reviews.average.toFixed(1) + ' (' + s.reviews.count + ')' : '-') + '</div>' +
+        '<div class="cards">' + card('Payments complete', Shell.money(pay.confirmedAmount)) + card('Payments waiting', Shell.money(pay.waitingAmount)) + card('Disputed payments', pay.disputed) + card('Collected online', Shell.money(pay.onlineCollected)) + card('Payout waiting', Shell.money(pay.payoutPending)) + '</div>' +
+        '<div class="card wide bars"><h2>' + T('Demand by skill') + '</h2>' + bars(s.demand) + '</div>' +
+        '<div class="card wide bars"><h2>' + T('Bookings by status') + '</h2>' + bars(Object.fromEntries(Object.entries(s.bookings).map(([k, v]) => [Shell.status(k), v]))) + '</div>';
+    }
+    async function ids() {
+      const { verifications: list } = await api('/api/admin/verifications?status=pending');
+      return list.length ? list.map((v) => '<div class="card wide"><div style="display:flex;justify-content:space-between;gap:.6rem;flex-wrap:wrap"><div><h3>' + Shell.esc(v.name) + '</h3><div class="meta">' + Shell.esc(v.phone) + ' · ' + Shell.esc(v.area || '-') + ' · ' + v.skills.map((x) => T(x)).join(', ') + '</div>' +
+        '<div class="meta">' + T(DOC[v.docType]) + ' · ' + T('ends with {n}', { n: v.idLast4 }) + ' · ' + T('Attempt {n}', { n: v.attempts }) + ' · ' + fmtDate(v.submittedAt) + '</div></div></div>' +
+        (v.duplicate ? '<p class="warn">' + T('Warning: the same ID number is used on another account.') + '</p>' : '') +
+        '<div class="docgrid"><figure><img data-private="' + v.docImage + '" alt="' + T('Photo of the ID') + '"><figcaption>' + T('Photo of the ID') + '</figcaption></figure><figure><img data-private="' + v.selfieImage + '" alt="' + T('Selfie') + '"><figcaption>' + T('Selfie') + '</figcaption></figure></div>' +
+        '<p class="hint">' + T('Check: the name matches, the photo is clear and not edited, the ID is not expired, and the selfie matches the ID photo.') + '</p>' +
+        '<div class="tools"><input data-reason="' + v.id + '" maxlength="200" placeholder="' + T('Reason (needed to reject)') + '"><button class="btn sm" data-ids="approve" data-id="' + v.id + '">' + T('Approve') + '</button><button class="btn sm danger" data-ids="reject" data-id="' + v.id + '">' + T('Reject') + '</button></div></div>').join('')
+        : '<div class="card wide empty">' + T('No ID checks waiting.') + '</div>';
+    }
+    async function workers() {
+      const { workers: list } = await api('/api/admin/workers?q=' + encodeURIComponent(q));
+      return '<div class="tools"><input id="q" type="search" placeholder="' + T('Search by name or phone') + '" value="' + Shell.esc(q) + '"></div>' +
+        (list.length ? '<div class="card wide scroll"><table class="tbl"><tr><th>' + T('Worker') + '</th><th>' + T('Skills') + '</th><th>' + T('Rating') + '</th><th>' + T('Status') + '</th><th></th></tr>' + list.map((w) =>
+          '<tr><td><strong>' + Shell.esc(w.name) + '</strong><br><span class="muted">' + Shell.esc(w.phone) + ' · ' + Shell.esc(w.area || '-') + '</span></td><td>' + w.skills.map((x) => T(x)).join(', ') + '<br><span class="muted">₹' + w.dailyWage + '/' + T('day') + '</span></td>' +
+          '<td>' + (w.ratingCount ? w.ratingAvg.toFixed(1) + ' (' + w.ratingCount + ')' : '-') + '</td><td>' + (w.verified ? chip('Verified', 'accepted') : chip('Pending')) + ' ' + (w.active ? '' : chip('Blocked', 'rejected')) + (w.available ? ' ' + chip('Available', 'open') : '') + '</td>' +
+          '<td style="white-space:nowrap">' + (w.verified ? '<button class="btn sm btn-ghost" data-verify="' + w.userId + '">' + T('Remove verification') + '</button> ' : '') + '<button class="btn sm ' + (w.active ? 'danger' : 'btn-ghost') + '" data-active="' + w.userId + '" data-to="' + !w.active + '">' + T(w.active ? 'Block' : 'Unblock') + '</button></td></tr>').join('') + '</table></div>'
+          : '<div class="card wide empty">' + T('No workers found.') + '</div>');
+    }
+    async function payments() {
+      const { payments: list } = await api('/api/admin/payments?status=' + payFilter);
+      const opts = [['disputed', 'Disputed'], ['payout', 'Online, payout waiting'], ['paid', 'Marked as paid'], ['unpaid', 'Not paid yet'], ['confirmed', 'Payment complete'], ['', 'All payments']];
+      return '<div class="tools"><select id="pf">' + opts.map(([v, l]) => '<option value="' + v + '"' + (payFilter === v ? ' selected' : '') + '>' + T(l) + '</option>').join('') + '</select></div>' +
+        (list.length ? list.map((p) => '<div class="card wide"><div style="display:flex;justify-content:space-between;gap:.6rem;flex-wrap:wrap"><div><h3>' + Shell.esc(p.jobTitle) + ' · ' + Shell.money(p.amount) + '</h3>' +
+          '<div class="meta">' + T('Employer') + ': ' + Shell.esc(p.employerName) + ' (' + Shell.esc(p.employerPhone) + ')</div><div class="meta">' + T('Worker') + ': ' + Shell.esc(p.workerName) + ' (' + Shell.esc(p.workerPhone) + ')' + (p.workerUpi ? ' · UPI ' + Shell.esc(p.workerUpi) : '') + '</div>' +
+          '<div class="meta">' + T(p.method === 'razorpay' ? 'Online' : p.method === 'upi' ? 'UPI' : p.method === 'cash' ? 'Cash' : '-') + (p.upiRef ? ' · ' + Shell.esc(p.upiRef) : '') + (p.razorpayPaymentId ? ' · ' + Shell.esc(p.razorpayPaymentId) : '') + '</div></div>' +
+          '<span class="pill ' + p.status + '">' + T(PAYST[p.status]) + '</span></div>' +
+          (p.status === 'disputed' ? '<p class="warn">' + T('Worker says: {n}', { n: Shell.esc(p.disputeReason) }) + '</p><div class="tools"><input data-note="' + p.id + '" maxlength="200" placeholder="' + T('Note for both sides') + '"><button class="btn sm" data-resolve="confirm" data-id="' + p.id + '">' + T('It was paid') + '</button><button class="btn sm danger" data-resolve="unpaid" data-id="' + p.id + '">' + T('It was not paid') + '</button></div>' : '') +
+          (p.method === 'razorpay' && p.status === 'confirmed' ? (p.payoutStatus === 'pending' ? '<p class="meta" style="margin:.4rem 0">' + T('Send {n} to the worker, then write the reference here.', { n: Shell.money(p.amount) }) + '</p><div class="tools"><input data-note="' + p.id + '" maxlength="200" placeholder="' + T('Payout reference') + '"><button class="btn sm" data-payout="' + p.id + '">' + T('Mark paid out') + '</button></div>' : '<p class="meta">' + T('Paid out') + (p.payoutNote ? ': ' + Shell.esc(p.payoutNote) : '') + '</p>') : '') +
+          (p.resolvedNote ? '<p class="meta">' + T('Admin note: {n}', { n: Shell.esc(p.resolvedNote) }) + '</p>' : '') + '</div>').join('')
+          : '<div class="card wide empty">' + T('No payments here.') + '</div>');
+    }
+    async function jobs() {
+      const { jobs: list } = await api('/api/admin/jobs');
+      return list.length ? '<div class="card wide scroll"><table class="tbl"><tr><th>' + T('Job') + '</th><th>' + T('Employer') + '</th><th>' + T('Status') + '</th><th>' + T('Offers') + '</th><th>' + T('Date') + '</th></tr>' + list.map((j) =>
+        '<tr><td><strong>' + Shell.esc(j.title) + '</strong><br><span class="muted">' + T(j.skill) + ' · ₹' + j.dailyWage + '</span></td><td>' + Shell.esc(j.employerName) + '</td><td>' + chip(Shell.status(j.status), j.status) + '</td><td>' + j.offers + '</td><td>' + fmtDate(j.workDate) + '</td></tr>').join('') + '</table></div>'
+        : '<div class="card wide empty">' + T('No jobs posted yet.') + '</div>';
+    }
+    async function users() {
+      const { users: list } = await api('/api/admin/users' + (roleFilter ? '?role=' + roleFilter : ''));
+      return '<div class="tools"><select id="rf"><option value="">' + T('All users') + '</option><option value="worker"' + (roleFilter === 'worker' ? ' selected' : '') + '>' + T('Workers') + '</option><option value="employer"' + (roleFilter === 'employer' ? ' selected' : '') + '>' + T('Employers') + '</option></select></div>' +
+        '<div class="card wide scroll"><table class="tbl"><tr><th>' + T('Name') + '</th><th>' + T('Role') + '</th><th>' + T('Joined') + '</th><th>' + T('Status') + '</th><th></th></tr>' + list.map((x) =>
+          '<tr><td><strong>' + Shell.esc(x.name) + '</strong><br><span class="muted">' + Shell.esc(x.phone) + '</span></td><td>' + T(x.role === 'worker' ? 'Worker' : x.role === 'employer' ? 'Employer' : 'Admin') + '</td><td>' + fmtDate(x.createdAt) + '</td><td>' + (x.active ? chip('Active', 'accepted') : chip('Blocked', 'rejected')) + '</td>' +
+          '<td>' + (x.role === 'admin' ? '' : '<button class="btn sm ' + (x.active ? 'danger' : 'btn-ghost') + '" data-active="' + x.id + '" data-to="' + !x.active + '">' + T(x.active ? 'Block' : 'Unblock') + '</button>') + '</td></tr>').join('') + '</table></div>';
+    }
+    const VIEWS = { reports, ids, workers, payments, jobs, users };
+
+    async function render() {
+      $('#tabs').innerHTML = TABS.map(([k, l]) => '<button type="button" data-tab="' + k + '" class="' + (tab === k ? 'on' : '') + '">' + T(l) + '</button>').join('');
+      $('#msg').hidden = true;
+      try { $('#view').innerHTML = await VIEWS[tab](); } catch (err) { $('#view').innerHTML = ''; show(T(err.message)); }
+      i18n($('main'));
+      document.querySelectorAll('img[data-private]').forEach((img) => Shell.privateImage(img.dataset.private).then((url) => { img.src = url; }).catch(() => { img.alt = T('Photo not found.'); }));
+    }
+    const act = async (fn, okText) => { try { await fn(); Shell.toast(T(okText || 'Saved.')); } catch (err) { show(T(err.message)); return; } render(); };
+    document.addEventListener('click', (e) => {
+      const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; sessionStorage.setItem('wn_admin_tab', tab); return render(); }
+      const v = e.target.closest('[data-verify]'), a = e.target.closest('[data-active]'), d = e.target.closest('[data-ids]'), r = e.target.closest('[data-resolve]'), p = e.target.closest('[data-payout]');
+      const note = (id) => { const el = document.querySelector('[data-note="' + id + '"]'); return el ? el.value.trim() : ''; };
+      if (v) act(() => api('/api/admin/workers/' + v.dataset.verify + '/verify', { method: 'PATCH', body: { verified: false } }));
+      if (a) act(() => api('/api/admin/users/' + a.dataset.active + '/active', { method: 'PATCH', body: { active: a.dataset.to === 'true' } }));
+      if (d) act(() => api('/api/admin/verifications/' + d.dataset.id, { method: 'PATCH', body: { action: d.dataset.ids, reason: document.querySelector('[data-reason="' + d.dataset.id + '"]').value.trim() } }));
+      if (r) act(() => api('/api/admin/payments/' + r.dataset.id + '/resolve', { method: 'PATCH', body: { action: r.dataset.resolve, note: note(r.dataset.id) } }));
+      if (p) act(() => api('/api/admin/payments/' + p.dataset.payout + '/payout', { method: 'PATCH', body: { note: note(p.dataset.payout) } }));
+    });
+    let timer; document.addEventListener('input', (e) => { if (e.target.id === 'q') { clearTimeout(timer); timer = setTimeout(async () => { q = e.target.value.trim(); await render(); const i = $('#q'); i.focus(); i.setSelectionRange(q.length, q.length); }, 350); } });
+    document.addEventListener('change', (e) => { if (e.target.id === 'rf') { roleFilter = e.target.value; render(); } if (e.target.id === 'pf') { payFilter = e.target.value; render(); } });
+    Shell.onNotification = () => { if (['ids', 'payments', 'reports'].includes(tab)) render(); };
+    await render();
+  });
+</script>
+</body></html>

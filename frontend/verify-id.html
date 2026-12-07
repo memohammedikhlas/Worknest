@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700;800&family=Noto+Sans+Kannada:wght@400;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/style.css"><title>Verify my ID - WorkNest</title></head>
+<body>
+<main class="wrap auth"><div class="card">
+  <h1>Verify my ID</h1><p class="sub">A checked ID gives you the Verified badge. Employers hire verified workers more often.</p>
+  <div id="status"></div>
+  <div id="msg" class="msg error" role="alert" hidden></div>
+  <form id="form" novalidate hidden>
+    <div class="field"><label for="type">Type of ID</label>
+      <select id="type"><option value="voter_id">Voter ID</option><option value="driving_licence">Driving licence</option><option value="aadhaar_masked">Aadhaar (masked copy)</option></select></div>
+    <div class="field"><label for="num" id="numLabel">ID number</label><input id="num" autocomplete="off" autocapitalize="characters" maxlength="20"><p class="hint" id="numHint"></p></div>
+    <div class="field"><span class="legend">Photo of your ID</span>
+      <div class="picker"><img class="prev" id="docPrev" alt="" hidden><label class="btn btn-ghost sm">Take or choose photo<input id="doc" type="file" accept="image/*" hidden></label></div>
+      <p class="hint">All four corners and the photo must be clear. For Aadhaar, cover the first 8 digits.</p></div>
+    <div class="field"><span class="legend">Your selfie</span>
+      <div class="picker"><img class="prev" id="selfPrev" alt="" hidden><label class="btn btn-ghost sm">Take selfie<input id="self" type="file" accept="image/*" capture="user" hidden></label></div>
+      <p class="hint">Look at the camera in good light, without a cap or mask.</p></div>
+    <label class="checkrow"><input type="checkbox" id="consent"><span>I allow the WorkNest admin to look at my ID photo and selfie only to check who I am. The photos are deleted once the check is done. WorkNest never keeps my full ID number.</span></label>
+    <button class="btn btn-block" id="send" type="submit">Send for checking</button>
+  </form>
+</div></main>
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="js/config.js"></script><script src="js/api.js"></script><script src="js/dict.js"></script><script src="js/i18n.js"></script><script src="js/shell.js"></script>
+<script>
+  Shell.init(['worker'], async () => {
+    const msg = $('#msg'); let docData = null, selfData = null;
+    const show = (t, ok) => { msg.textContent = t; msg.className = 'msg ' + (ok ? 'ok' : 'error'); msg.hidden = false; msg.scrollIntoView({ block: 'nearest' }); };
+    const HINTS = { voter_id: ['Voter ID number', 'Looks like ABC1234567.', 'ABC1234567'], driving_licence: ['Driving licence number', 'Write it without spaces, for example KA2920110012345.', 'KA2920110012345'], aadhaar_masked: ['Last 4 digits of Aadhaar', 'Type only the last 4 digits. We never ask for the full Aadhaar number.', '1234'] };
+    function hint() { const h = HINTS[$('#type').value]; $('#numLabel').textContent = T(h[0]); $('#numHint').textContent = T(h[1]); $('#num').placeholder = h[2]; }
+    $('#type').addEventListener('change', hint); hint();
+
+    async function pick(input, prev, setter) {
+      input.addEventListener('change', async () => {
+        if (!input.files[0]) return;
+        try { const d = await Shell.compress(input.files[0], 1600); setter(d); prev.src = d; prev.hidden = false; msg.hidden = true; } catch (err) { show(T(err.message)); }
+      });
+    }
+    pick($('#doc'), $('#docPrev'), (d) => { docData = d; }); pick($('#self'), $('#selfPrev'), (d) => { selfData = d; });
+
+    async function paint() {
+      const v = (await api('/api/verification/me')).verification;
+      const st = v ? v.status : 'none';
+      $('#status').innerHTML = st === 'none' ? '' :
+        '<div class="payblock"><h4>' + T(st === 'approved' ? 'ID verified' : st === 'pending' ? 'ID under review' : 'ID not approved') + '</h4><p class="muted" style="margin:0">' +
+        (st === 'approved' ? T('Your ID ending {n} was approved. The Verified badge is on your profile.', { n: v.idLast4 }) :
+         st === 'pending' ? T('Sent on {n}. The admin will check it soon.', { n: fmtDate(v.submittedAt) }) :
+         T('Reason: {n}', { n: Shell.esc(v.rejectReason || '-') }) + ' ' + T('You can send a new photo below.')) + '</p></div>';
+      $('#form').hidden = st === 'pending' || st === 'approved';
+      i18n($('#status'));
+    }
+    $('#form').addEventListener('submit', async (e) => {
+      e.preventDefault(); msg.hidden = true;
+      if (!$('#num').value.trim()) return show(T('Enter the ID number.'));
+      if (!docData) return show(T('Add the photo of your ID.'));
+      if (!selfData) return show(T('Add your selfie.'));
+      if (!$('#consent').checked) return show(T('Please tick the consent box.'));
+      const btn = $('#send'); btn.disabled = true; btn.textContent = T('Sending...');
+      try {
+        const [doc, self] = [await Shell.upload('id_doc', docData), await Shell.upload('selfie', selfData)];
+        await api('/api/verification', { method: 'POST', body: { docType: $('#type').value, idNumber: $('#num').value, docImage: doc.id, selfieImage: self.id, consent: true } });
+        $('#form').reset(); docData = selfData = null; $('#docPrev').hidden = $('#selfPrev').hidden = true;
+        show(T('Sent. The admin will check your ID soon.'), true); await paint();
+      } catch (err) { show(T(err.message)); }
+      btn.disabled = false; btn.textContent = T('Send for checking');
+    });
+    await paint();
+  });
+</script>
+</body></html>
